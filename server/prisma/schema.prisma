@@ -1,0 +1,233 @@
+// Prisma Schema for FlowManufact Manufacturing Management System
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  MANUFACTURING_MANAGER
+  OPERATOR
+  INVENTORY_MANAGER
+}
+
+enum ProductType {
+  RAW_MATERIAL
+  SEMI_FINISHED
+  FINISHED_GOOD
+}
+
+enum MOState {
+  PLANNED
+  IN_PROGRESS
+  DONE
+  CANCELED
+}
+
+enum WOStatus {
+  PENDING
+  STARTED
+  PAUSED
+  COMPLETED
+}
+
+enum CommentType {
+  COMMENT
+  ISSUE
+  DELAY
+}
+
+enum MovementType {
+  IN
+  OUT
+  ADJUSTMENT
+}
+
+model User {
+  id           String    @id @default(uuid())
+  name         String
+  email        String    @unique
+  passwordHash String
+  role         Role      @default(OPERATOR)
+  phone        String?
+  otpCode              String?
+  otpExpiresAt         DateTime?
+  resetToken           String?
+  resetTokenExpiresAt  DateTime?
+  isVerified           Boolean   @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  createdMOs          ManufacturingOrder[] @relation("MO_CreatedBy")
+  assignedMOs         ManufacturingOrder[] @relation("MO_AssignedManager")
+  assignedWOs         WorkOrder[]          @relation("WO_AssignedOperator")
+  woComments          WorkOrderComment[]
+  createdStockEntries StockLedgerEntry[]   @relation("Stock_CreatedBy")
+}
+
+model Product {
+  id           String      @id @default(uuid())
+  name         String
+  sku          String      @unique
+  unit         String      @default("pcs")
+  type         ProductType @default(RAW_MATERIAL)
+  currentStock Float       @default(0)
+  reorderLevel Float       @default(10)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  boms                BOM[]                @relation("ProductBOMs")
+  usedInBOMComponents BOMComponent[]       @relation("ComponentProduct")
+  stockLedgerEntries  StockLedgerEntry[]
+  manufacturingOrders ManufacturingOrder[]
+}
+
+model BOM {
+  id               String  @id @default(uuid())
+  productId        String
+  name             String
+  version          String  @default("v1.0")
+  quantityProduced Float   @default(1)
+  isActive         Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  product             Product              @relation("ProductBOMs", fields: [productId], references: [id], onDelete: Cascade)
+  components          BOMComponent[]
+  operations          BOMOperation[]
+  manufacturingOrders ManufacturingOrder[]
+}
+
+model BOMComponent {
+  id                 String @id @default(uuid())
+  bomId              String
+  componentProductId String
+  quantityRequired   Float
+  unit               String @default("pcs")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  bom              BOM     @relation(fields: [bomId], references: [id], onDelete: Cascade)
+  componentProduct Product @relation("ComponentProduct", fields: [componentProductId], references: [id])
+}
+
+model BOMOperation {
+  id                      String @id @default(uuid())
+  bomId                  String
+  workCenterId           String
+  operationName          String
+  sequence               Int
+  expectedDurationMinutes Int    @default(60)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  bom        BOM        @relation(fields: [bomId], references: [id], onDelete: Cascade)
+  workCenter WorkCenter @relation(fields: [workCenterId], references: [id])
+}
+
+model WorkCenter {
+  id             String  @id @default(uuid())
+  name           String
+  code           String  @unique
+  costPerHour    Float   @default(0)
+  capacityPerDay Float   @default(480) // in minutes
+  location       String?
+  isActive       Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  bomOperations BOMOperation[]
+  workOrders    WorkOrder[]
+}
+
+model ManufacturingOrder {
+  id                String   @id @default(uuid())
+  orderNumber       String   @unique
+  productId         String
+  bomId             String
+  quantity          Float    @default(1)
+  state             MOState  @default(PLANNED)
+  scheduledStartDate DateTime @default(now())
+  deadline          DateTime
+  assignedManagerId String?
+  createdById       String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  product            Product            @relation(fields: [productId], references: [id])
+  bom                BOM                @relation(fields: [bomId], references: [id])
+  assignedManager    User?              @relation("MO_AssignedManager", fields: [assignedManagerId], references: [id])
+  createdBy          User               @relation("MO_CreatedBy", fields: [createdById], references: [id])
+  workOrders         WorkOrder[]
+  stockLedgerEntries StockLedgerEntry[]
+}
+
+model WorkOrder {
+  id                    String    @id @default(uuid())
+  moId                  String
+  workCenterId          String
+  operationName         String
+  assignedOperatorId    String?
+  sequence              Int
+  status                WOStatus  @default(PENDING)
+  plannedDurationMinutes Int
+  actualDurationMinutes Int       @default(0)
+  startedAt             DateTime?
+  pausedAt              DateTime?
+  completedAt           DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  mo                 ManufacturingOrder @relation(fields: [moId], references: [id], onDelete: Cascade)
+  workCenter         WorkCenter         @relation(fields: [workCenterId], references: [id])
+  assignedOperator   User?              @relation("WO_AssignedOperator", fields: [assignedOperatorId], references: [id])
+  comments           WorkOrderComment[]
+  stockLedgerEntries StockLedgerEntry[]
+}
+
+model WorkOrderComment {
+  id          String      @id @default(uuid())
+  workOrderId String
+  userId      String
+  comment     String
+  type        CommentType @default(COMMENT)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id])
+}
+
+model StockLedgerEntry {
+  id            String       @id @default(uuid())
+  productId     String
+  moId          String?
+  workOrderId   String?
+  movementType  MovementType
+  quantity      Float
+  balanceAfter  Float
+  referenceType String
+  createdById   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  product   Product             @relation(fields: [productId], references: [id])
+  mo        ManufacturingOrder? @relation(fields: [moId], references: [id])
+  workOrder WorkOrder?          @relation(fields: [workOrderId], references: [id])
+  createdBy User?               @relation("Stock_CreatedBy", fields: [createdById], references: [id])
+}
